@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RADAR — Living Logo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Anton&family=Bebas+Neue&family=Bungee&family=Inter:wght@900&family=JetBrains+Mono:wght@500;800&family=Major+Mono+Display&family=Orbitron:wght@900&family=Playfair+Display:ital,wght@1,900&family=Space+Mono:wght@700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; background: #060606; overflow: hidden; }
+    body {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      color: #fff;
+      cursor: crosshair;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; }
+
+    /* HUD chrome */
+    .hud {
+      position: fixed;
+      pointer-events: none;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10.5px;
+      letter-spacing: .28em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,.5);
+      mix-blend-mode: screen;
+    }
+    .tl { top: 22px; left: 24px; }
+    .tr { top: 22px; right: 24px; text-align: right; }
+    .bl { bottom: 22px; left: 24px; }
+    .br { bottom: 22px; right: 24px; text-align: right; }
+    .accent { color: #FF3D00; }
+    .volt   { color: #C6FF00; }
+    .dim    { color: rgba(255,255,255,.28); }
+
+    .corner {
+      position: fixed;
+      width: 14px; height: 14px;
+      border: 1px solid rgba(255,255,255,.35);
+      pointer-events: none;
+    }
+    .corner.tl { top: 14px; left: 14px; border-right: none; border-bottom: none; }
+    .corner.tr { top: 14px; right: 14px; border-left:  none; border-bottom: none; }
+    .corner.bl { bottom: 14px; left: 14px; border-right: none; border-top:    none; }
+    .corner.br { bottom: 14px; right: 14px; border-left:  none; border-top:    none; }
+
+    .scan-bar {
+      position: fixed; left: 0; right: 0; top: 0;
+      height: 100vh; pointer-events: none;
+      background: linear-gradient(180deg, transparent 0%, rgba(255,255,255,.035) 50%, transparent 100%);
+      mix-blend-mode: screen;
+      animation: scanmove 7s linear infinite;
+    }
+    @keyframes scanmove {
+      0%   { transform: translateY(-100%); }
+      100% { transform: translateY(100%); }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="logo"></canvas>
+
+  <div class="corner tl"></div>
+  <div class="corner tr"></div>
+  <div class="corner bl"></div>
+  <div class="corner br"></div>
+  <div class="scan-bar"></div>
+
+  <div class="hud tl">
+    <span class="accent">●</span> RADAR <span class="dim">// LIVE.LOGO.v1</span>
+  </div>
+  <div class="hud tr">
+    <span class="dim">SIGNAL</span> <span id="signal" class="volt">—</span>
+  </div>
+  <div class="hud bl">
+    <span class="dim">FONT</span> <span id="fontTag" class="accent">ANTON</span>
+    <span class="dim"> // </span>
+    <span class="dim">PHASE</span> <span id="phaseTag">MORPH</span>
+  </div>
+  <div class="hud br">
+    <span class="dim">CHARS</span> <span id="charCount">0</span>
+    <span class="dim"> // </span>
+    <span class="dim">FPS</span> <span id="fpsTag">0</span>
+  </div>
+
+<script>
+(() => {
+  // ────────────────────────────────────────────────────────────
+  // CANVAS + DPR
+  // ────────────────────────────────────────────────────────────
+  const cvs = document.getElementById('logo');
+  const ctx = cvs.getContext('2d');
+  let W = 0, H = 0, dpr = 1;
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    cvs.width  = Math.floor(W * dpr);
+    cvs.height = Math.floor(H * dpr);
+    cvs.style.width  = W + 'px';
+    cvs.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    initRain();
+  }
+  window.addEventListener('resize', () => {
+    resize();
+    rebuild(currentFontIndex, true);
+  });
+
+  // ────────────────────────────────────────────────────────────
+  // FONT ROSTER — the logo cycles through these
+  // (the '1px' is a placeholder we replace per-build)
+  // ────────────────────────────────────────────────────────────
+  const fonts = [
+    { css: '900 1px "Anton", Impact, sans-serif',                label: 'ANTON / DISPLAY' },
+    { css: '700 1px "Bebas Neue", sans-serif',                    label: 'BEBAS / SLAB' },
+    { css: '900 1px "Orbitron", sans-serif',                      label: 'ORBITRON / GEO' },
+    { css: '900 1px "Inter", sans-serif',                         label: 'INTER / GROTESK' },
+    { css: '700 1px "Space Mono", monospace',                     label: 'SPACE MONO / CODE' },
+    { css: '400 1px "Bungee", sans-serif',                        label: 'BUNGEE / BLOCK' },
+    { css: '400 1px "Major Mono Display", monospace',             label: 'MAJOR MONO / GRID' },
+    { css: 'italic 900 1px "Playfair Display", serif',            label: 'PLAYFAIR / SERIF' },
+    { css: '800 1px "JetBrains Mono", monospace',                 label: 'JETBRAINS / TECH' },
+  ];
+
+  const TEXT = 'RADAR';
+
+  // ────────────────────────────────────────────────────────────
+  // CODE CORPUS — what the glyphs are drawn from
+  // ────────────────────────────────────────────────────────────
+  const CODE_CORPUS = `
+    function radar(theta, range) {
+      const sweep = signal.scan(theta);
+      while (sweep.alive) {
+        const echo = sweep.next();
+        if (echo.amplitude > THRESHOLD) emit("ping", echo);
+      }
+      return new Vector(theta, range).normalize();
+    }
+    class Antenna {
+      constructor(freq) { this.f = freq; this.tx = []; }
+      pulse(t) { return Math.sin(this.f * t) * gain; }
+    }
+    const grid = matrix(360, 360).map((_, i) => i * Math.PI / 180);
+    async function* live() { for (;;) yield await ping(); }
+    if (target.locked) target.confidence += 0.01;
+    0xFF3D00  0xC6FF00  0x080808  // RADAR.PALETTE
+    [ "scan", "track", "lock", "paint", "emit", "listen" ]
+    // signals propagate. patterns emerge. the logo learns.
+    01001000 01001001 00100000 01010010 01000001 01000100 01000001 01010010
+  `;
+  const codeChars = CODE_CORPUS.replace(/\s+/g, ' ').trim();
+  const pickChar = () => codeChars.charAt((Math.random() * codeChars.length) | 0) || '0';
+
+  // ────────────────────────────────────────────────────────────
+  // SAMPLE: rasterize TEXT in a font, return point cloud {x,y}
+  // origin is the visual centre of the rendered text.
+  // ────────────────────────────────────────────────────────────
+  const off  = document.createElement('canvas');
+  const octx = off.getContext('2d');
+
+  function sampleFont(fontCss) {
+    // Probe at fixed size, then scale to fit viewport
+    const probe = 200;
+    octx.font = fontCss.replace('1px', probe + 'px');
+    const probeW = octx.measureText(TEXT).width || 1;
+
+    const targetW = Math.min(W * 0.78, 1300);
+    let fontSize = probe * (targetW / probeW);
+    const maxH = Math.min(H * 0.55, 520);
+    if (fontSize > maxH * 1.45) fontSize = maxH * 1.45;
+    if (fontSize < 60) fontSize = 60;
+
+    octx.font = fontCss.replace('1px', fontSize + 'px');
+    const tm = octx.measureText(TEXT);
+    const w = Math.max(50, Math.ceil(tm.width) + 60);
+    const h = Math.max(50, Math.ceil(fontSize * 1.5) + 40);
+
+    off.width = w;
+    off.height = h;
+
+    // Re-set font after canvas resize (resets context state)
+    octx.font = fontCss.replace('1px', fontSize + 'px');
+    octx.fillStyle = '#fff';
+    octx.textBaseline = 'middle';
+    octx.fillText(TEXT, 30, h / 2);
+
+    const data = octx.getImageData(0, 0, w, h).data;
+    const step = 7; // sampling density
+    const pts = [];
+    for (let y = 0; y < h; y += step) {
+      for (let x = 0; x < w; x += step) {
+        const a = data[(y * w + x) * 4 + 3];
+        if (a > 128) {
+          pts.push({
+            x: x + (Math.random() - 0.5) * 1.5,
+            y: y + (Math.random() - 0.5) * 1.5,
+          });
+        }
+      }
+    }
+
+    // Centre on origin
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    for (const p of pts) { p.x -= cx; p.y -= cy; }
+    return pts;
+  }
+
+  // ────────────────────────────────────────────────────────────
+  // PARTICLES & PHASE MACHINE
+  // ────────────────────────────────────────────────────────────
+  let particles = [];
+  let currentFontIndex = 0;
+
+  let mode = 'morph';        // 'morph' | 'hold'
+  let modeT = 0;
+  let phaseT = 0;
+  const MORPH_TIME = 1.25;
+  const HOLD_TIME  = 2.6;
+
+  function rebuild(idx, hard) {
+    const target = sampleFont(fonts[idx].css);
+
+    // Shuffle target order so morphing isn't a visible left-to-right wipe
+    for (let i = target.length - 1; i > 0; i--) {
+      const j = (Math.random() * (i + 1)) | 0;
+      const t = target[i]; target[i] = target[j]; target[j] = t;
+    }
+
+    // Grow particle pool to whichever side is bigger
+    const need = target.length;
+    while (particles.length < need) {
+      particles.push({
+        x: (Math.random() - 0.5) * W,
+        y: (Math.random() - 0.5) * H,
+        sx: 0, sy: 0,
+        tx: 0, ty: 0,
+        ch: pickChar(),
+        chTimer: Math.random() * 0.8,
+        size: 11 + Math.random() * 2.5,
+        alive: 0,
+        hue: Math.random(),
+      });
+    }
+
+    // Trim runaway pools but keep a small buffer
+    if (particles.length > need * 1.25) {
+      particles.length = Math.ceil(need * 1.1);
+    }
+
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      // If hard rebuild (resize), snap; otherwise morph from current pos
+      p.sx = hard ? (p.tx || p.x) : p.x;
+      p.sy = hard ? (p.ty || p.y) : p.y;
+
+      if (i < need) {
+        p.tx = target[i].x;
+        p.ty = target[i].y;
+        p.alive = 1;
+      } else {
+        // extras drift outward + fade
+        const ang = Math.random() * Math.PI * 2;
+        const r   = Math.max(W, H) * 0.55;
+        p.tx = Math.cos(ang) * r;
+        p.ty = Math.sin(ang) * r;
+        p.alive = 0;
+      }
+    }
+
+    document.getElementById('fontTag').textContent = fonts[idx].label;
+    document.getElementById('charCount').textContent = need.toLocaleString();
+  }
+
+  // ────────────────────────────────────────────────────────────
+  // BACKGROUND CODE RAIN (subtle)
+  // ────────────────────────────────────────────────────────────
+  let rainCols = [];
+  function initRain() {
+    rainCols = [];
+    const COLS = Math.max(40, Math.floor(W / 22));
+    const cw = W / COLS;
+    for (let i = 0; i < COLS; i++) {
+      rainCols.push({
+        x: i * cw + cw / 2,
+        y: Math.random() * H,
+        speed: 30 + Math.random() * 90,
+        ch: pickChar(),
+        tick: Math.random() * 0.4,
+      });
+    }
+  }
+
+  // ────────────────────────────────────────────────────────────
+  // RENDER
+  // ────────────────────────────────────────────────────────────
+  const easeInOut = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+  let last = performance.now();
+  let sweepAng = 0;
+  let fpsAccum = 0, fpsFrames = 0, fpsLast = last;
+  const phaseTagEl = document.getElementById('phaseTag');
+  const signalEl   = document.getElementById('signal');
+  const fpsEl      = document.getElementById('fpsTag');
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+
+    // Phase state
+    modeT += dt;
+    if (mode === 'morph') {
+      phaseT = Math.min(1, modeT / MORPH_TIME);
+      if (phaseT >= 1) {
+        mode = 'hold';
+        modeT = 0;
+        phaseTagEl.textContent = 'HOLD';
+      }
+    } else {
+      if (modeT >= HOLD_TIME) {
+        currentFontIndex = (currentFontIndex + 1) % fonts.length;
+        rebuild(currentFontIndex, false);
+        mode = 'morph';
+        modeT = 0;
+        phaseT = 0;
+        phaseTagEl.textContent = 'MORPH';
+      }
+    }
+    const e = mode === 'morph' ? easeInOut(phaseT) : 1;
+
+    // Soft trail clear
+    ctx.fillStyle = 'rgba(6,6,6,0.55)';
+    ctx.fillRect(0, 0, W, H);
+
+    // Background rain
+    ctx.font = '11px "JetBrains Mono", monospace';
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    for (const c of rainCols) {
+      c.y += c.speed * dt;
+      c.tick -= dt;
+      if (c.tick <= 0) { c.ch = pickChar(); c.tick = 0.06 + Math.random() * 0.22; }
+      if (c.y > H + 20) c.y = -20;
+      ctx.fillStyle = 'rgba(198,255,0,0.07)';
+      ctx.fillText(c.ch, c.x, c.y);
+    }
+
+    // Centre on viewport
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+
+    // Radar rings
+    sweepAng += dt * 0.85;
+    const ringR = Math.min(W, H) * 0.46;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    for (let r = ringR * 0.32; r < ringR; r += ringR * 0.18) {
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+    }
+    // crosshair
+    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+    ctx.beginPath();
+    ctx.moveTo(-ringR, 0); ctx.lineTo(ringR, 0);
+    ctx.moveTo(0, -ringR); ctx.lineTo(0, ringR);
+    ctx.stroke();
+
+    // Sweep cone
+    if (typeof ctx.createConicGradient === 'function') {
+      const cone = ctx.createConicGradient(sweepAng, 0, 0);
+      cone.addColorStop(0,    'rgba(255,61,0,0.28)');
+      cone.addColorStop(0.06, 'rgba(255,61,0,0.10)');
+      cone.addColorStop(0.18, 'rgba(255,61,0,0)');
+      cone.addColorStop(1,    'rgba(255,61,0,0)');
+      ctx.fillStyle = cone;
+      ctx.beginPath(); ctx.arc(0, 0, ringR, 0, Math.PI * 2); ctx.fill();
+    }
+    // Sweep leading edge
+    ctx.strokeStyle = 'rgba(255,61,0,0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(sweepAng) * ringR, Math.sin(sweepAng) * ringR);
+    ctx.stroke();
+
+    // Particles → glyphs forming the letters
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    let activeCount = 0;
+
+    for (const p of particles) {
+      const x = p.sx + (p.tx - p.sx) * e;
+      const y = p.sy + (p.ty - p.sy) * e;
+      p.x = x; p.y = y;
+
+      // Cycle the rendered character — this is what makes it feel "alive"
+      p.chTimer -= dt;
+      if (p.chTimer <= 0) {
+        p.ch = pickChar();
+        p.chTimer = 0.18 + Math.random() * 0.7;
+      }
+
+      // Sweep illumination
+      const ang = Math.atan2(y, x);
+      const dAng = ((ang - sweepAng) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+      const sweepBoost = Math.max(0, 1 - dAng / 0.55);
+
+      const baseAlpha = p.alive ? 0.86 : 0.12;
+      const alpha = Math.min(1, baseAlpha + sweepBoost * 0.6);
+
+      // Color: mostly white, accent on sweep, occasional volt sparks
+      let r = 255, g = 255, b = 255;
+      if (sweepBoost > 0.55) { r = 255; g = 61;  b = 0;  }
+      else if (p.hue > 0.985) { r = 198; g = 255; b = 0; }
+
+      ctx.font = (p.size | 0) + 'px "JetBrains Mono", monospace';
+      ctx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
+      ctx.fillText(p.ch, x, y);
+
+      if (p.alive) activeCount++;
+    }
+
+    ctx.restore();
+
+    // HUD: fps + signal heartbeat
+    fpsAccum += 1;
+    if (now - fpsLast > 500) {
+      const fps = Math.round((fpsAccum * 1000) / (now - fpsLast));
+      fpsEl.textContent = fps;
+      fpsAccum = 0;
+      fpsLast = now;
+    }
+    // animated signal value
+    const sig = (Math.sin(now / 380) * 0.5 + 0.5) * 100;
+    signalEl.textContent = sig.toFixed(1) + '%';
+
+    requestAnimationFrame(frame);
+  }
+
+  // ────────────────────────────────────────────────────────────
+  // BOOT
+  // ────────────────────────────────────────────────────────────
+  resize();
+  const start = () => {
+    rebuild(0, true);
+    requestAnimationFrame(frame);
+  };
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(start);
+  } else {
+    start();
+  }
+})();
+</script>
+</body>
+</html>
